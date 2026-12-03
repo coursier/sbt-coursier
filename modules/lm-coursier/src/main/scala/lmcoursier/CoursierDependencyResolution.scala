@@ -46,7 +46,10 @@ class CoursierDependencyResolution(
     log: Logger
   ): ClassLoader = {
 
-    val conf0 = protocolHandlerConfiguration.getOrElse(conf)
+    val conf0 = protocolHandlerConfiguration
+      // the requests fetching the protocol handlers are made on behalf of the same tool
+      .map(c => if (c.userAgent.isEmpty) c.withUserAgent(conf.userAgent) else c)
+      .getOrElse(conf)
 
     def isUnknownProtocol(rawURL: String): Boolean = {
       Try(new URI(rawURL).toURL) match {
