@@ -37,6 +37,10 @@ object TemporaryInMemoryRepository {
     // E.g. https://github.com/NetLogo/NetLogo/releases/download/5.3.1/NetLogo.jar
     // returning 403s. Hence the second attempt below.
 
+    // the cache's, or lm-coursier's default if we have no cache, rather than coursier's (or Java's, for
+    // the second attempt below), that don't say sbt is making the request
+    val userAgent = cacheOpt.flatMap(_.userAgent).getOrElse(UserAgents.userAgent(None))
+
     val protocolSpecificAttemptOpt = {
 
       def ifFile: Option[Boolean] = {
@@ -61,7 +65,7 @@ object TemporaryInMemoryRepository {
             .withHostnameVerifierOpt(cacheOpt.flatMap(_.hostnameVerifierOpt))
             .withMethod("HEAD")
             .withMaxRedirectionsOpt(cacheOpt.flatMap(_.maxRedirections))
-            .withUserAgentOpt(cacheOpt.flatMap(_.userAgent))
+            .withUserAgentOpt(Some(userAgent))
             .connection()
           // Even though the finally clause handles this too, this has to be run here, so that we return Some(true)
           // iff this doesn't throw.
@@ -87,6 +91,11 @@ object TemporaryInMemoryRepository {
       var conn: URLConnection = null
       try {
         conn = url.openConnection()
+        conn match {
+          case conn0: HttpURLConnection =>
+            conn0.setRequestProperty("User-Agent", userAgent)
+          case _ =>
+        }
         // NOT setting request type to HEAD here.
         conn.getInputStream.close()
         true
