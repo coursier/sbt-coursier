@@ -121,6 +121,13 @@ package object syntax {
       value.withRetry(Some((retry._1, retry._2)))
     def withEnableDependencyOverrides(enable: Boolean): CoursierConfiguration =
       value.withEnableDependencyOverrides(Some(enable))
+
+    /**
+     * Sets the User-Agent sent with HTTP requests. Tools embedding lm-coursier should chain their own
+     * product token after coursier's, like
+     * `withUserAgent(s"${CoursierDependencyResolution.coursierUserAgent} sbt/1.13 (+https://www.scala-sbt.org/)")`,
+     * with a major.minor version only. The `sbt.http.agent` Java property overrides it.
+     */
     def withUserAgent(userAgent: String): CoursierConfiguration =
       value.withUserAgent(Option(userAgent))
   }

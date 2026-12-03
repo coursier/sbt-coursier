@@ -67,6 +67,10 @@ import java.net.URLClassLoader
   sameVersions: Seq[Set[InclExclRule]] = Nil,
   @since
   enableDependencyOverrides: Option[Boolean] = None,
+  // User-Agent sent with HTTP requests, like
+  // "Coursier/2.1 (+https://github.com/coursier) sbt/1.13 (+https://www.scala-sbt.org/)".
+  // CoursierDependencyResolution.defaultUserAgent if empty. The sbt.http.agent Java property overrides it.
+  //
   // dataclass-scalafix generates one apply overload per distinct @since annotation text (with
   // the fields of the texts sorting before it), so that a new field needs a @since with a
   // version greater than the existing ones (compared as strings) to keep the apply methods of
