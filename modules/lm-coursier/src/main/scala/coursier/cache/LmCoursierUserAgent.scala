@@ -8,7 +8,13 @@ package coursier.cache
  */
 object LmCoursierUserAgent {
 
-  /** Coursier's own User-Agent, overridden by the coursier.http.agent Java property. */
+  /**
+   * Coursier's own User-Agent, overridden by the coursier.http.agent Java property
+   * (lmcoursier.internal.shaded.coursier.http.agent in lm-coursier-shaded, because of the shading).
+   *
+   * Computed on each call, rather than read from CacheUrl.defaultUserAgent, so that the property
+   * is taken into account even if it's set after coursier got initialized.
+   */
   def coursierUserAgent: String =
-    CacheUrl.defaultUserAgent
+    CacheUrl.coursierUserAgent()
 }

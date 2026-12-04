@@ -67,6 +67,10 @@ import java.net.URLClassLoader
   sameVersions: Seq[Set[InclExclRule]] = Nil,
   @since
   enableDependencyOverrides: Option[Boolean] = None,
-  @since
+  // User-Agent sent with HTTP requests, like
+  // "Coursier/2.1 (+https://github.com/coursier) sbt/1.13 (+https://www.scala-sbt.org/)".
+  // CoursierDependencyResolution.defaultUserAgent if empty. The sbt.http.agent Java property overrides it.
+  // A @since value of its own, so that the apply method of the former fields is still generated (binary compatibility).
+  @since("2.1.15")
   userAgent: Option[String] = None,
 )

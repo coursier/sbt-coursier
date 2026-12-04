@@ -21,4 +21,5 @@ fi
 # publishing locally to ensure shading runs fine
 ./metadata/scripts/with-test-repo.sh $SBT \
   lm-coursier-shaded/publishLocal \
-  lm-coursier/test
+  lm-coursier/test \
+  lm-coursier-shaded-test/test
