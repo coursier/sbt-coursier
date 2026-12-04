@@ -100,8 +100,29 @@ jobs:
     - run: scripts/ci.sh
       shell: bash
 
+  mima:
+    needs: coursier-snapshot
+    name: Binary compatibility
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # the versions to check against are computed from the git tags, see project/Mima.scala
+        fetch-depth: 0
+    - uses: coursier/cache-action@v9
+    - uses: coursier/setup-action@v3
+      with:
+        jvm: 8
+        apps: sbt
+    - name: Get the coursier snapshot
+      uses: actions/download-artifact@v8
+      with:
+        name: m2-repo
+        path: m2-repo
+    - run: sbt lm-coursier-shaded/mimaReportBinaryIssues
+
   publish:
-    needs: [coursier-snapshot, jni-utils-version, test]
+    needs: [coursier-snapshot, jni-utils-version, test, mima]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Never publish to Sonatype Central from two jobs at a time (snapshots of successive pushes,
