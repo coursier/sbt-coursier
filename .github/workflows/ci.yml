@@ -106,6 +106,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
+      with:
+        # the versions to check against are computed from the git tags, see project/Mima.scala
+        fetch-depth: 0
     - uses: coursier/cache-action@v9
     - uses: coursier/setup-action@v3
       with:
@@ -116,7 +119,6 @@ jobs:
       with:
         name: m2-repo
         path: m2-repo
-    # Checks lm-coursier-shaded against the former versions listed in project/Mima.scala
     - run: sbt lm-coursier-shaded/mimaReportBinaryIssues
 
   publish:
