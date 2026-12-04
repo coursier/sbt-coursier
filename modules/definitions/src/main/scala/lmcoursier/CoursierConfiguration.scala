@@ -67,6 +67,10 @@ import java.net.URLClassLoader
   sameVersions: Seq[Set[InclExclRule]] = Nil,
   @since
   enableDependencyOverrides: Option[Boolean] = None,
-  @since
+  // dataclass-scalafix generates one apply overload per distinct @since annotation text (with
+  // the fields of the texts sorting before it), so that a new field needs a @since with a
+  // version greater than the existing ones (compared as strings) to keep the apply methods of
+  // the former versions. A bare @since here removed the one of 2.1.14 in 2.1.15.
+  @since("2.1.15")
   userAgent: Option[String] = None,
 )

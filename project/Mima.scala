@@ -2,25 +2,27 @@ import com.typesafe.tools.mima.plugin.MimaPlugin
 import com.typesafe.tools.mima.plugin.MimaKeys._
 import sbt._
 import sbt.Keys._
-import sys.process._
 
 object Mima {
 
-  private def stable(ver: String): Boolean =
-    ver.exists(c => c != '0' && c != '.') &&
-    ver
-      .replace("-RC", "-")
-      .forall(c => c == '.' || c == '-' || c.isDigit)
-
-  def binaryCompatibilityVersions: Set[String] =
-    Seq("git", "tag", "--merged", "HEAD^", "--contains", "v2.0.0-RC3-6")
-      .!!
-      .linesIterator
-      .map(_.trim)
-      .filter(_.startsWith("v"))
-      .map(_.stripPrefix("v"))
-      .filter(stable)
-      .toSet
+  /** Versions of lm-coursier-shaded we check binary compatibility against.
+    *
+    * Only versions that are on Maven Central can be listed here: 2.1.11, 2.1.15 and 2.1.16 were
+    * tagged, but never released there. Add new versions once they are published.
+    *
+    * Versions before 2.1.7 aren't checked: fields added to CoursierConfiguration up to 2.1.7
+    * without a `@since` of their own (see the comment of its userAgent field) removed
+    * CoursierConfiguration.apply overloads that 2.1.6 and earlier have.
+    */
+  def binaryCompatibilityVersions: Set[String] = Set(
+    "2.1.7",
+    "2.1.8",
+    "2.1.9",
+    "2.1.10",
+    "2.1.12",
+    "2.1.13",
+    "2.1.14"
+  )
 
   def settings: Seq[Setting[_]] = Seq(
     MimaPlugin.autoImport.mimaPreviousArtifacts := {
