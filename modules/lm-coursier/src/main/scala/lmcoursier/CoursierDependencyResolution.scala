@@ -11,7 +11,7 @@ import coursier.internal.Typelevel
 import lmcoursier.definitions.ToCoursier
 import lmcoursier.internal.{
   ArtifactsParams, ArtifactsRun, CoursierModuleDescriptor, InterProjectRepository, JniUtilsSetup, ResolutionParams,
-  ResolutionRun, Resolvers, SbtBootJars, UpdateParams, UpdateRun
+  ResolutionRun, Resolvers, SbtBootJars, UpdateParams, UpdateRun, UserAgents
 }
 import lmcoursier.syntax._
 import sbt.internal.librarymanagement.IvySbt
@@ -46,7 +46,10 @@ class CoursierDependencyResolution(
     log: Logger
   ): ClassLoader = {
 
-    val conf0 = protocolHandlerConfiguration.getOrElse(conf)
+    val conf0 = protocolHandlerConfiguration
+      // the requests fetching the protocol handlers are made on behalf of the same tool
+      .map(c => if (c.userAgent.isEmpty) c.withUserAgent(conf.userAgent) else c)
+      .getOrElse(conf)
 
     def isUnknownProtocol(rawURL: String): Boolean = {
       Try(new URI(rawURL).toURL) match {
@@ -236,7 +239,7 @@ class CoursierDependencyResolution(
       .withChecksums(checksums)
       .withCredentials(conf.credentials.map(ToCoursier.credentials))
       .withFollowHttpToHttpsRedirections(conf.followHttpToHttpsRedirections.getOrElse(true))
-      .withUserAgent(conf.userAgent.getOrElse(CoursierDependencyResolution.defaultUserAgent))
+      .withUserAgent(UserAgents.userAgent(conf.userAgent))
 
     val excludeDependencies = conf
       .excludeDependencies
@@ -394,16 +397,23 @@ object CoursierDependencyResolution {
     CacheDefaults.location
 
   /**
-   * Coursier's own User-Agent, for tools embedding lm-coursier to prepend to theirs.
-   * Overridden by the coursier.http.agent Java property.
+   * Coursier's own User-Agent product token, like `Coursier/2.1 (+https://github.com/coursier)`, for tools
+   * embedding lm-coursier to chain theirs after it, e.g.
+   * `CoursierConfiguration().withUserAgent(s"$coursierUserAgent sbt/1.13 (+https://www.scala-sbt.org/)")`.
+   *
+   * The `coursier.http.agent` Java property replaces it, then `lmcoursier.internal.shaded.coursier.http.agent`
+   * (the name coursier itself reads in lm-coursier-shaded, because of the shading).
    */
   def coursierUserAgent: String =
-    coursier.cache.LmCoursierUserAgent.coursierUserAgent
+    UserAgents.coursierUserAgent
 
   /**
-   * The User-Agent sent when none is set in CoursierConfiguration: coursier's own,
-   * followed by an sbt product token, as lm-coursier is the sbt 1.x dependency resolver.
+   * The User-Agent sent when none is set in [[CoursierConfiguration.userAgent]]: [[coursierUserAgent]],
+   * followed by an sbt product token, as lm-coursier is the sbt 1.x dependency resolver. Its version is
+   * major only, as lm-coursier doesn't know which sbt 1.x it runs in.
+   *
+   * Whatever is configured, the `sbt.http.agent` Java property, when set, replaces the whole User-Agent.
    */
   def defaultUserAgent: String =
-    s"$coursierUserAgent sbt/1 (+https://www.scala-sbt.org/)"
+    UserAgents.defaultUserAgent
 }

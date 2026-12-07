@@ -57,6 +57,12 @@ def repoRoot(dir: os.Path): os.Path =
 val root          = repoRoot(os.pwd)
 val publishScript = root / "scripts" / "publish-local-coursier.sh"
 
+// Repositories like Maven Central rate-limit requests that don't say which tool sends them, see
+// https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent
+val userAgent =
+  val comments = Seq("+https://github.com/coursier/sbt-coursier") ++ sys.env.get("CI").map(_ => "ci")
+  s"sbt-coursier-update-coursier-version/1.0 (${comments.mkString("; ")})"
+
 val tagLine = """^COURSIER_TAG="\$\{COURSIER_TAG:-(.*)\}"$""".r
 
 def fetch(url: String): String =
@@ -68,7 +74,14 @@ def fetch(url: String): String =
     os.read(path)
   else
     val response =
-      try requests.get(url, readTimeout = 60000, connectTimeout = 30000, check = false)
+      try
+        requests.get(
+          url,
+          headers = Map("User-Agent" -> userAgent),
+          readTimeout = 60000,
+          connectTimeout = 30000,
+          check = false
+        )
       catch case NonFatal(e) => fail(s"couldn't get $url: $e")
     if response.statusCode != 200 then
       fail(s"got status code ${response.statusCode} when getting $url")

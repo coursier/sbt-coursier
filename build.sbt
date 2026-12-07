@@ -194,6 +194,21 @@ lazy val `lm-coursier-shaded` = project
     )
   )
 
+// Tests run against the lm-coursier-shaded JAR, rather than the lm-coursier classes, for what the
+// shading changes, such as the string constants it rewrites (e.g. the coursier.http.agent property name).
+lazy val `lm-coursier-shaded-test` = project
+  .in(file("modules/lm-coursier-shaded-test"))
+  .disablePlugins(MimaPlugin)
+  .settings(
+    shared,
+    publish / skip := true,
+    // the dependencies of lm-coursier-shaded that don't get shaded
+    libraryDependencies ++= (`lm-coursier-shaded` / libraryDependencies).value.filter { mod =>
+      mod.organization != "io.get-coursier" && !mod.configurations.exists(_.startsWith("plugin"))
+    },
+    Test / unmanagedJars += (`lm-coursier-shaded` / shadedPackageBin).value
+  )
+
 lazy val customProtocolForTest = project
   .in(file("modules/custom-protocol-for-test"))
   .settings(
@@ -220,7 +235,8 @@ lazy val `sbt-coursier-root` = project
   .aggregate(
     definitions,
     `lm-coursier`,
-    `lm-coursier-shaded`
+    `lm-coursier-shaded`,
+    `lm-coursier-shaded-test`
   )
   .settings(
     shared,
