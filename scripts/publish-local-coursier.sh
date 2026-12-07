@@ -106,4 +106,19 @@ for module in "${MODULES[@]}"; do
   "$MILL" "$module.publishM2Local" --m2RepoPath "$M2_REPO"
 done
 
+# Export the list of coursier system properties that shouldn't be shaded, from coursier's
+# own build, into m2-repo (which CI caches and passes to downstream jobs) so sbt-coursier
+# doesn't duplicate the list.
+PROPS_SRC="$WORK_DIR/mill-build/src/coursierbuild/CoursierProperties.scala"
+PROPS_OUT="$M2_REPO/coursier-properties.txt"
+if [ ! -f "$PROPS_SRC" ]; then
+  echo "Error: expected $PROPS_SRC in coursier checkout" 1>&2
+  exit 1
+fi
+sed -En 's/^[[:space:]]*"(coursier\.[^"]*)",?([[:space:]]*\/\/.*)?[[:space:]]*$/\1/p' "$PROPS_SRC" > "$PROPS_OUT"
+if [ ! -s "$PROPS_OUT" ]; then
+  echo "Error: no coursier.* properties found in $PROPS_SRC" 1>&2
+  exit 1
+fi
+
 echo "Published coursier $COURSIER_VERSION to $M2_REPO"

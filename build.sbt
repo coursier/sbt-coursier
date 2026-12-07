@@ -152,6 +152,12 @@ lazy val `lm-coursier-shaded` = project
       "licenses/",
     ),
     shadingRules ++= {
+      // JarJar remaps string constants that look like class names. Identity rules, put before
+      // the more general coursier.** rule (the first matching rule wins), keep coursier's Java
+      // system property names untouched.
+      val identityRules = CoursierProperties
+        .load((ThisBuild / baseDirectory).value)
+        .map(prop => ShadingRule.rename(prop, prop))
       val toShade = Seq(
         "coursier",
         "dependency",
@@ -175,8 +181,14 @@ lazy val `lm-coursier-shaded` = project
         "com.github.luben.zstd",
         "javax.inject" // hope shading this is fine… It's probably pulled via plexus-archiver, that sbt shouldn't use anyway…
       )
-      for (ns <- toShade)
-        yield ShadingRule.moveUnder(ns, "lmcoursier.internal.shaded")
+      identityRules ++
+        (for (ns <- toShade)
+          yield ShadingRule.moveUnder(ns, "lmcoursier.internal.shaded"))
+    },
+    shadedPackageBin := {
+      val shaded = shadedPackageBin.value
+      Check.noShadedProperties(shaded)
+      shaded
     },
     libraryDependencies ++= Seq(
       coursierDep,
@@ -192,6 +204,50 @@ lazy val `lm-coursier-shaded` = project
       "org.scala-sbt" %% "librarymanagement-ivy" % "1.3.4",
       "org.scalatest" %% "scalatest" % "3.2.20" % Test
     )
+  )
+
+// Small probe main class run in a forked JVM against the shaded JAR by lm-coursier-shaded-tests.
+// Depends on lm-coursier as Provided so it compiles against the public API without reflection
+// while keeping unshaded lm-coursier/coursier off the probe's runtime classpath.
+lazy val `lm-coursier-shaded-probe` = project
+  .in(file("modules/lm-coursier-shaded-probe"))
+  .dependsOn(`lm-coursier` % Provided)
+  .disablePlugins(MimaPlugin)
+  .settings(
+    shared,
+    publish / skip := true
+  )
+
+// Tests inspecting and probing the shaded lm-coursier-shaded JAR without putting
+// lm-coursier, lm-coursier-shaded, or coursier on the test module's own classpath.
+lazy val `lm-coursier-shaded-tests` = project
+  .in(file("modules/lm-coursier-shaded-tests"))
+  .disablePlugins(MimaPlugin)
+  .settings(
+    shared,
+    publish / skip := true,
+    libraryDependencies ++= Seq(
+      "com.lihaoyi" %% "os-lib" % "0.11.10" % Test,
+      "org.ow2.asm" % "asm" % "9.10.1" % Test,
+      "org.scalatest" %% "scalatest" % "3.2.20" % Test
+    ),
+    Test / javaOptions ++= {
+      val shadedJar = (`lm-coursier-shaded` / shadedPackageBin).value
+      val probeJar = (`lm-coursier-shaded-probe` / Compile / packageBin).value
+      val shadedDeps = (`lm-coursier-shaded` / shadedJars).value.toSet
+      val runtimeDeps = (`lm-coursier-shaded` / Compile / dependencyClasspath).value
+        .map(_.data)
+        .filterNot(shadedDeps)
+      val cpFile = (Test / target).value / "shaded-runtime-classpath.txt"
+      IO.write(
+        cpFile,
+        (shadedJar +: probeJar +: runtimeDeps).map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)
+      )
+      Seq(
+        s"-Dlmcoursier.shaded.jar=${shadedJar.getAbsolutePath}",
+        s"-Dlmcoursier.shaded.classpath.file=${cpFile.getAbsolutePath}"
+      )
+    }
   )
 
 lazy val customProtocolForTest = project
@@ -220,7 +276,9 @@ lazy val `sbt-coursier-root` = project
   .aggregate(
     definitions,
     `lm-coursier`,
-    `lm-coursier-shaded`
+    `lm-coursier-shaded`,
+    `lm-coursier-shaded-probe`,
+    `lm-coursier-shaded-tests`
   )
   .settings(
     shared,
