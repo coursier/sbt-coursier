@@ -152,12 +152,6 @@ lazy val `lm-coursier-shaded` = project
       "licenses/",
     ),
     shadingRules ++= {
-      // JarJar remaps string constants that look like class names. Identity rules, put before
-      // the more general coursier.** rule (the first matching rule wins), keep coursier's Java
-      // system property names untouched.
-      val identityRules = CoursierProperties
-        .load((ThisBuild / baseDirectory).value)
-        .map(prop => ShadingRule.rename(prop, prop))
       val toShade = Seq(
         "coursier",
         "dependency",
@@ -181,9 +175,8 @@ lazy val `lm-coursier-shaded` = project
         "com.github.luben.zstd",
         "javax.inject" // hope shading this is fine… It's probably pulled via plexus-archiver, that sbt shouldn't use anyway…
       )
-      identityRules ++
-        (for (ns <- toShade)
-          yield ShadingRule.moveUnder(ns, "lmcoursier.internal.shaded"))
+      for (ns <- toShade)
+        yield ShadingRule.moveUnder(ns, "lmcoursier.internal.shaded")
     },
     shadedPackageBin := {
       val shaded = shadedPackageBin.value
