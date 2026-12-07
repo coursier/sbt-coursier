@@ -1,8 +1,6 @@
 package lmcoursier
 
-import java.io.{BufferedReader, File, InputStream, InputStreamReader}
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
+import java.io.InputStream
 import java.util.jar.JarFile
 
 import org.objectweb.asm.ClassReader
@@ -16,14 +14,14 @@ class ShadedPropertiesSpec extends AnyPropSpec {
   private val ShadedPrefix = "lmcoursier.internal.shaded."
   private val MultiReleasePrefix: Regex = """^META-INF/versions/\d+/""".r
 
-  private def shadedJarFile: File = {
+  private def shadedJar: os.Path = {
     val path = sys.props.getOrElse(
       "lmcoursier.shaded.jar",
       fail("lmcoursier.shaded.jar system property is not set")
     )
-    val file = new File(path)
-    assert(file.isFile && file.getName.endsWith(".jar"), s"Shaded JAR does not exist: $file")
-    file
+    val jar = os.Path(path, os.pwd)
+    assert(os.isFile(jar) && jar.ext == "jar", s"Shaded JAR does not exist: $jar")
+    jar
   }
 
   private def shadedRuntimeClasspath: String = {
@@ -31,7 +29,7 @@ class ShadedPropertiesSpec extends AnyPropSpec {
       "lmcoursier.shaded.classpath.file",
       fail("lmcoursier.shaded.classpath.file system property is not set")
     )
-    new String(Files.readAllBytes(new File(path).toPath), StandardCharsets.UTF_8).trim
+    os.read(os.Path(path, os.pwd)).trim
   }
 
   private def readConstantPoolStrings(is: InputStream): Seq[String] = {
@@ -49,7 +47,7 @@ class ShadedPropertiesSpec extends AnyPropSpec {
   }
 
   private def scanShadedJarStrings(): (Set[String], Map[String, Set[String]]) = {
-    val jarFile = new JarFile(shadedJarFile)
+    val jarFile = new JarFile(shadedJar.toIO)
     try {
       val entries = jarFile.entries().asScala.toVector
       val classNames = entries.iterator.flatMap { entry =>
@@ -82,34 +80,27 @@ class ShadedPropertiesSpec extends AnyPropSpec {
     unsetEnv: Seq[String],
     mode: String
   ): String = {
-    val binDir = new File(sys.props("java.home"), "bin")
-    val javaExe = new File(binDir, "java.exe")
-    val javaBin = (if (javaExe.isFile) javaExe else new File(binDir, "java")).getAbsolutePath
-    val cmd = Seq(javaBin, "-Xverify:all", "-cp", shadedRuntimeClasspath) ++
-      sysProps.map { case (k, v) => s"-D$k=$v" } ++
-      Seq(
-        s"-Dlmcoursier.expected.jar=${shadedJarFile.getCanonicalPath}",
-        "lmcoursier.ShadedPropertiesProbe",
-        mode
-      )
-    val pb = new ProcessBuilder(cmd.asJava)
-    pb.redirectErrorStream(true)
-    for (envName <- unsetEnv)
-      pb.environment().remove(envName)
-    val proc = pb.start()
-    val output = new StringBuilder
-    val reader = new BufferedReader(new InputStreamReader(proc.getInputStream, StandardCharsets.UTF_8))
-    try {
-      var line = reader.readLine()
-      while (line != null) {
-        if (output.nonEmpty) output.append('\n')
-        output.append(line)
-        line = reader.readLine()
-      }
-    } finally reader.close()
-    val exitCode = proc.waitFor()
-    assert(exitCode == 0, s"Probe ($mode) failed with exit code $exitCode:\n$output")
-    output.toString
+    val binDir = os.Path(sys.props("java.home")) / "bin"
+    val javaExe = binDir / "java.exe"
+    val javaBin = if (os.isFile(javaExe)) javaExe else binDir / "java"
+    val res = os.proc(
+      javaBin,
+      "-Xverify:all",
+      "-cp",
+      shadedRuntimeClasspath,
+      sysProps.map { case (k, v) => s"-D$k=$v" },
+      s"-Dlmcoursier.expected.jar=${shadedJar.toIO.getCanonicalPath}",
+      "lmcoursier.ShadedPropertiesProbe",
+      mode
+    ).call(
+      // a null value removes the variable from the environment of the probe
+      env = unsetEnv.map(_ -> (null: String)).toMap,
+      mergeErrIntoOut = true,
+      check = false
+    )
+    val output = res.out.lines().mkString("\n")
+    assert(res.exitCode == 0, s"Probe ($mode) failed with exit code ${res.exitCode}:\n$output")
+    output
   }
 
   property("neither lm-coursier nor coursier is on the test runner classpath") {
@@ -183,15 +174,15 @@ class ShadedPropertiesSpec extends AnyPropSpec {
   }
 
   property("coursier.cache is read at runtime from the shaded JAR") {
-    val tmpCache = Files.createTempDirectory("lm-coursier-shaded-cache").toFile
+    val tmpCache = os.temp.dir(prefix = "lm-coursier-shaded-cache")
     try {
       val output = runProbe(
-        sysProps = Seq("coursier.cache" -> tmpCache.getAbsolutePath),
+        sysProps = Seq("coursier.cache" -> tmpCache.toString),
         unsetEnv = Seq("COURSIER_CACHE"),
         mode = "cache"
       )
-      assert(new File(output.trim).getCanonicalFile == tmpCache.getCanonicalFile)
-    } finally tmpCache.delete()
+      assert(os.Path(output.trim).toIO.getCanonicalFile == tmpCache.toIO.getCanonicalFile)
+    } finally os.remove.all(tmpCache)
   }
 
 }
