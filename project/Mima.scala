@@ -19,8 +19,8 @@ object Mima {
    */
   private def firstCheckedVersion = Seq(2, 1, 7)
 
-  /** Versions that were tagged, but never released on Maven Central, so that MiMA can't fetch them */
-  private def notOnCentral = Set("2.1.11", "2.1.15", "2.1.16")
+  /** Version that was tagged, but never released on Maven Central, so that MiMA can't fetch it */
+  private def notOnCentral = Set("2.1.11")
 
   private val StableVersion = """v(\d+)\.(\d+)\.(\d+)(?:-\d+)?""".r
 
