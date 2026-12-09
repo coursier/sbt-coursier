@@ -228,7 +228,7 @@ lazy val `lm-coursier-shaded-tests` = project
     publish / skip := true,
     libraryDependencies ++= Seq(
       "com.lihaoyi" %% "os-lib" % "0.11.10" % Test,
-      "org.ow2.asm" % "asm" % "9.10.1" % Test,
+      "org.ow2.asm" % "asm" % "9.11.1" % Test,
       "org.scalatest" %% "scalatest" % "3.2.20" % Test
     ),
     Test / javaOptions ++= {
