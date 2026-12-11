@@ -1,6 +1,7 @@
 package lmcoursier.internal
 
-import coursier.{Resolution, Resolve}
+import coursier.{CoursierEnv, Resolution, Resolve}
+import coursier.cache.CacheEnv
 import coursier.cache.internal.ThreadUtil
 import coursier.cache.loggers.{FallbackRefreshDisplay, ProgressBarRefreshDisplay, RefreshLogger}
 import coursier.core._
@@ -9,7 +10,8 @@ import coursier.error.ResolutionError.CantDownloadModule
 import coursier.ivy.IvyRepository
 import coursier.maven.MavenRepositoryLike
 import coursier.params.rule.RuleResolution
-import coursier.util.Task
+import coursier.params.Mirror
+import coursier.util.{EnvValues, Task}
 import sbt.util.Logger
 
 import scala.concurrent.duration.FiniteDuration
@@ -18,6 +20,36 @@ import java.nio.channels.OverlappingFileLockException
 
 // private[coursier]
 object ResolutionRun {
+
+  /**
+   * Mirrors from the coursier configuration, plus the ones of Maven's settings.xml
+   * only when COURSIER_MAVEN_SETTINGS (or coursier.maven-settings) is set explicitly,
+   * since a settings.xml mirror of `*` would otherwise shadow the resolvers of the build.
+   * See https://github.com/sbt/sbt/issues/9821
+   */
+  lazy val defaultMirrors: Seq[Mirror] =
+    CoursierEnv.defaultMirrors(
+      CoursierEnv.mirrors.read(),
+      CoursierEnv.mirrorsExtra.read(),
+      CoursierEnv.scalaCliConfig.read(),
+      CacheEnv.configDir.read()
+    ) ++
+      mavenSettingsMirrors(
+        CoursierEnv.mavenSettings.read(),
+        CoursierEnv.mavenHome.read(),
+        CoursierEnv.mavenHomeFallback.read()
+      )
+
+  private[lmcoursier] def mavenSettingsMirrors(
+    mavenSettings: EnvValues,
+    mavenHome: EnvValues,
+    mavenHomeFallback: EnvValues
+  ): Seq[Mirror] = {
+    val explicit = mavenSettings.env.orElse(mavenSettings.prop).exists(_.trim.nonEmpty)
+    if (explicit)
+      CoursierEnv.defaultMavenSettingsMirrors(mavenSettings, mavenHome, mavenHomeFallback)
+    else Nil
+  }
 
   private def resolution(
     params: ResolutionParams,
@@ -96,6 +128,7 @@ object ResolutionRun {
           }
         )
         .withRepositories(repositories)
+        .withMirrors(defaultMirrors)
         .withResolutionParams(
           params
             .params
