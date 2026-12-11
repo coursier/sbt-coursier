@@ -50,10 +50,13 @@ object ArtifactsRun {
     coursierLogger: CacheLogger
   ): Either[coursier.error.FetchError, Artifacts.Result] =
     coursier.Artifacts()
-      .withResolutions(params.resolutions)
+      .copy(
+        resolutions = params.resolutions,
+        classifiers = params.classifiers.getOrElse(Nil).toSet,
+        classpathOrder = params.classpathOrder,
+        cache = params.cache.copy(logger = coursierLogger)
+      )
       .withArtifactTypes(Set(Type.all))
-      .withClassifiers(params.classifiers.getOrElse(Nil).toSet)
-      .withClasspathOrder(params.classpathOrder)
       .addExtraArtifacts { l =>
         if (params.includeSignatures)
           l.flatMap(_._3.extra.get("sig").toSeq)
@@ -64,12 +67,11 @@ object ArtifactsRun {
         if (params.missingOk)
           artifacts.map {
             case (dependency, publication, artifact) =>
-              (dependency, publication, artifact.withOptional(true))
+              (dependency, publication, artifact.copy(optional = true))
           }
         else
           artifacts
       }
-      .withCache(params.cache.withLogger(coursierLogger))
       .eitherResult()
 
 }
