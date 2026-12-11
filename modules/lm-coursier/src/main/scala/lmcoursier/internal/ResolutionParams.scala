@@ -62,14 +62,14 @@ final case class ResolutionParams(
     }
 
   lazy val resolutionKey = {
-    val cleanCache = cache
-      .withPool(null)
-      .withLogger(null)
-      .withSync(null)
+    val cleanCache = cache.copy(
+      pool = null,
+      logger = null,
       // a fresh class loader is created for each CoursierDependencyResolution, and
       // class loaders are only equal to themselves, so keeping those here would make
       // the key differ from run to run, and the cache never get any hit
-      .withClassLoaders(Nil)
+      classLoaders = Nil
+    )(sync = null)
     SbtCoursierCache.ResolutionKey(
       dependencies,
       internalRepositories,

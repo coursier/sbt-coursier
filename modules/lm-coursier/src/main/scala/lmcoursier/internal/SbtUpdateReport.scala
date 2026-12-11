@@ -5,9 +5,20 @@ import java.net.URL
 import java.util.{Collections, GregorianCalendar, WeakHashMap}
 import coursier.cache.CacheUrl
 import coursier.{Attributes, Dependency, Module, Project, Resolution}
-import coursier.core.{Classifier, Configuration, Extension, Info, Publication, Type}
+import coursier.core.{
+  ArtifactSource,
+  Classifier,
+  Configuration,
+  Extension,
+  Info,
+  MinimizedExclusions,
+  Publication,
+  Type,
+  VariantSelector
+}
 import coursier.maven.MavenAttributes
 import coursier.util.Artifact
+import coursier.version.{Version, VersionConstraint}
 import sbt.librarymanagement.{Artifact => _, Configuration => _, _}
 import sbt.util.Logger
 
@@ -28,6 +39,46 @@ private[internal] object SbtUpdateReport {
       }
   }
 
+  // String-based helpers, doing what the corresponding methods of coursier, deprecated since
+  // coursier 2.1.25, do
+
+  private def version(dependency: Dependency): String =
+    dependency.versionConstraint.asString
+
+  private def withVersion(dependency: Dependency, version0: String): Dependency =
+    if (version0 == version(dependency)) dependency
+    else dependency.copy(versionConstraint = VersionConstraint(version0))
+
+  private def moduleVersion(dependency: Dependency): (Module, String) =
+    (dependency.module, version(dependency))
+
+  private def configuration(dependency: Dependency): Configuration =
+    dependency.variantSelector.asConfiguration.getOrElse {
+      sys.error(s"Unexpected attribute-based variant selector for ${dependency.module}")
+    }
+
+  private def dependency(module: Module, version: String): Dependency =
+    Dependency(module, VersionConstraint(version))
+
+  private def version(project: Project): String =
+    project.version0.repr
+
+  private def withVersion(project: Project, version0: String): Project =
+    if (version0 == version(project)) project
+    else project.copy(version0 = Version(version0))
+
+  private def parent(project: Project): Option[(Module, String)] =
+    project.parent0.map {
+      case (mod, ver) =>
+        (mod, ver.asString)
+    }
+
+  private def projectCache(res: Resolution): Map[(Module, String), (ArtifactSource, Project)] =
+    res.projectCache0.map {
+      case ((mod, ver), value) =>
+        ((mod, ver.asString), value)
+    }
+
   private def infoProperties(project: Project): Seq[(String, String)] =
     project.properties.filter(_._1.startsWith("info."))
 
@@ -40,7 +91,7 @@ private[internal] object SbtUpdateReport {
       )
       mod
         .withConfigurations(
-          Some(dependency.configuration.value)
+          Some(configuration(dependency).value)
             .filter(_.nonEmpty) // ???
         )
         .withExtraAttributes(dependency.module.attributes ++ extraProperties)
@@ -109,7 +160,7 @@ private[internal] object SbtUpdateReport {
       }
 
       val rep = ModuleReport(
-        moduleId((dependency, project.version, infoProperties(project).toMap)),
+        moduleId((dependency, version(project), infoProperties(project).toMap)),
         sbtArtifacts.toVector,
         sbtMissingArtifacts.toVector
       )
@@ -147,19 +198,19 @@ private[internal] object SbtUpdateReport {
     classLoaders: Seq[ClassLoader]
   ): Vector[ModuleReport] = {
 
-    val deps = classifiersOpt match {
-      case Some(classifiers) =>
-        res.dependencyArtifacts(Some(classifiers.toSeq), classpathOrder)
-      case None =>
-        res.dependencyArtifacts(None, classpathOrder)
-    }
+    val deps = res
+      .dependencyArtifacts0(classifiersOpt.map(_.toSeq), attributes = None, classpathOrder = classpathOrder)
+      .collect {
+        case (dep, Right(pub), art) =>
+          (dep, pub, art)
+      }
 
     val depArtifacts1 = fullArtifactsOpt match {
       case Some(map) =>
         deps.map {
           case (d, p, a) =>
-            val d0 = d.withAttributes(d.attributes.withClassifier(p.classifier))
-            val a0 = if (missingOk) a.withOptional(true) else a
+            val d0 = d.withAttributes(d.attributes.copy(classifier = p.classifier))
+            val a0 = if (missingOk) a.copy(optional = true) else a
             val f = map.get((d0, p, a0)).flatten
             (d, p, a0, f) // not d0
         }
@@ -183,10 +234,11 @@ private[internal] object SbtUpdateReport {
         if (notFound.isEmpty)
           depArtifacts0.flatMap {
             case (dep, pub, a, f) =>
-              val sigPub = pub
-                // not too sure about those
-                .withExt(Extension(pub.ext.value))
-                .withType(Type(pub.`type`.value))
+              // not too sure about those
+              val sigPub = pub.copy(
+                ext = Extension(pub.ext.value),
+                `type` = Type(pub.`type`.value)
+              )
               Seq((dep, pub, a, f)) ++
                 a.extra.get("sig").toSeq.map((dep, sigPub, _, None))
           }
@@ -205,28 +257,32 @@ private[internal] object SbtUpdateReport {
       }
       val fromInterProj = interProjectDependencies
         .filter(p => p.module != thisModule._1)
-        .map(p => Dependency(p.module, p.version) -> Nil)
+        .map(p => dependency(p.module, version(p)) -> Nil)
       fromLib ++ fromInterProj
     }
 
     val versions =
-      (Vector(Dependency(thisModule._1, thisModule._2)) ++ res.dependencies.toVector ++ res.rootDependencies.toVector)
+      (Vector(dependency(thisModule._1, thisModule._2)) ++ res.dependencies.toVector ++ res.rootDependencies.toVector)
         .map { dep =>
-          dep.module -> dep.version
+          dep.module -> version(dep)
         }.toMap
 
     def clean(dep: Dependency): Dependency =
       dep
-        .withConfiguration(Configuration.empty)
-        .withExclusions(Set.empty)
+        .copy(
+          variantSelector = VariantSelector.ConfigurationBased(Configuration.empty),
+          minimizedExclusions = MinimizedExclusions(Set.empty[(coursier.Organization, coursier.ModuleName)])
+        )
         .withOptional(false)
 
-    def lookupProject(mv: coursier.core.Resolution.ModuleVersion): Option[Project] =
-      res.projectCache.get(mv) match {
+    val resProjectCache = projectCache(res)
+
+    def lookupProject(mv: (Module, String)): Option[Project] =
+      resProjectCache.get(mv) match {
         case Some((_, p)) => Some(p)
         case _ =>
           interProjectDependencies.find(p =>
-            mv == (p.module, p.version)
+            mv == (p.module, version(p))
           )
       }
 
@@ -240,18 +296,18 @@ private[internal] object SbtUpdateReport {
     def assemble(project: Project): Project = {
       @tailrec
       def licenseInfo(project: Project): Seq[Info.License] = {
-        if (project.info.licenseInfo.nonEmpty || project.parent.isEmpty)
+        if (project.info.licenseInfo.nonEmpty || project.parent0.isEmpty)
           project.info.licenseInfo
         else
-          licenseInfo(lookupProject(project.parent.get).get)
+          licenseInfo(lookupProject(parent(project).get).get)
       }
-      project.withInfo(
-        project.info.withLicenseInfo(licenseInfo(project))
+      project.copy(
+        info = project.info.copy(licenseInfo = licenseInfo(project))
       )
     }
 
-    val m = Dependency(thisModule._1, "")
-    val directReverseDependencies = res.rootDependencies.toSet.map(clean).map(_.withVersion(""))
+    val m = dependency(thisModule._1, "")
+    val directReverseDependencies = res.rootDependencies.toSet.map(clean).map(withVersion(_, ""))
       .map(dep => dep -> Vector(m))
       .toMap
 
@@ -273,21 +329,21 @@ private[internal] object SbtUpdateReport {
 
     groupedDepArtifacts.toVector.map {
       case (dep, artifacts) =>
-        val proj = lookupProject(dep.moduleVersion).get
+        val proj = lookupProject(moduleVersion(dep)).get
         val assembledProject = assemble(proj)
 
         // FIXME Likely flaky...
         val dependees = reverseDependencies
-          .getOrElse(clean(dep.withVersion("")), Vector.empty)
+          .getOrElse(clean(withVersion(dep, "")), Vector.empty)
           .flatMap { dependee0 =>
             val version = versions(dependee0.module)
-            val dependee = dependee0.withVersion(version)
-            lookupProject(dependee.moduleVersion) match {
+            val dependee = withVersion(dependee0, version)
+            lookupProject(moduleVersion(dependee)) match {
               case Some(dependeeProj) =>
                 Vector((
                   dependee,
                   ProjectInfo(
-                    dependeeProj.version,
+                    SbtUpdateReport.version(dependeeProj),
                     dependeeProj.configurations.keys.toVector.map(c => ConfigRef(c.value)),
                     dependeeProj.properties
                   )
@@ -299,7 +355,7 @@ private[internal] object SbtUpdateReport {
         val filesOpt = artifacts.map {
           case (pub, a, fileOpt) =>
             val fileOpt0 = fileOpt.orElse {
-              if (fullArtifactsOpt.isEmpty) artifactFileOpt(proj.module, proj.version, pub.attributes, a)
+              if (fullArtifactsOpt.isEmpty) artifactFileOpt(proj.module, version(proj), pub.attributes, a)
               else None
             }
             (pub, a, fileOpt0)
@@ -347,12 +403,14 @@ private[internal] object SbtUpdateReport {
           classLoaders = classLoaders,
         )
 
+        val subResProjectCache = projectCache(subRes)
+
         val reports0 = subRes.rootDependencies match {
-          case Seq(dep) if subRes.projectCache.contains(dep.moduleVersion) =>
+          case Seq(dep) if subResProjectCache.contains(moduleVersion(dep)) =>
             // quick hack ensuring the module for the only root dependency
             // appears first in the update report, see https://github.com/coursier/coursier/issues/650
-            val (_, proj) = subRes.projectCache(dep.moduleVersion)
-            val mod = moduleId((dep, proj.version, infoProperties(proj).toMap))
+            val (_, proj) = subResProjectCache(moduleVersion(dep))
+            val mod = moduleId((dep, version(proj), infoProperties(proj).toMap))
             val (main, other) = reports.partition { r =>
               r.module.organization == mod.organization &&
               r.module.name == mod.name &&
@@ -379,21 +437,23 @@ private[internal] object SbtUpdateReport {
           // rather than handing them for each dependency (where each dependency could have its own forced
           // versions, and apply and pass them to its transitive dependencies, just like for exclusions today).
           if !forceVersions.contains(c.module)
-          projOpt = subRes.projectCache.get((c.module, c.wantedVersion))
-            .orElse(subRes.projectCache.get((c.module, c.version)))
+          wantedVersion = c.wantedVersionConstraint.asString
+          dependeeVersion = c.dependeeVersionConstraint.asString
+          projOpt = subResProjectCache.get((c.module, wantedVersion))
+            .orElse(subResProjectCache.get((c.module, c.version0.asString)))
           (_, proj) <- projOpt.toSeq
         } yield {
-          val dep = Dependency(c.module, c.wantedVersion)
-          val dependee = Dependency(c.dependeeModule, c.dependeeVersion)
-          val dependeeProj = subRes.projectCache.get((c.dependeeModule, c.dependeeVersion)) match {
+          val dep = dependency(c.module, wantedVersion)
+          val dependee = dependency(c.dependeeModule, dependeeVersion)
+          val dependeeProj = subResProjectCache.get((c.dependeeModule, dependeeVersion)) match {
             case Some((_, p)) =>
-              ProjectInfo(p.version, p.configurations.keys.toVector.map(c => ConfigRef(c.value)), p.properties)
+              ProjectInfo(version(p), p.configurations.keys.toVector.map(c => ConfigRef(c.value)), p.properties)
             case None =>
               // should not happen
-              ProjectInfo(c.dependeeVersion, Vector.empty, Vector.empty)
+              ProjectInfo(dependeeVersion, Vector.empty, Vector.empty)
           }
           val rep =
-            moduleReport((dep, Seq((dependee, dependeeProj)), proj.withVersion(c.wantedVersion), Nil, classLoaders))
+            moduleReport((dep, Seq((dependee, dependeeProj)), withVersion(proj, wantedVersion), Nil, classLoaders))
               .withEvicted(true)
               .withEvictedData(Some("version selection")) // ??? put latest-revision like sbt/ivy here?
           OrganizationArtifactReport(c.module.organization.value, c.module.name.value, Vector(rep))

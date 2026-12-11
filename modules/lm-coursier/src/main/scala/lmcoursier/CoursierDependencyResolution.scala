@@ -229,13 +229,15 @@ class CoursierDependencyResolution(
       // Since coursier 2.1.25, passing them to the repositories isn't enough:
       // handlers found via extra class loaders aren't put in coursier's global
       // protocol handler cache any more, which the cache used to find them in.
-      .withClassLoaders(protocolHandlerClassLoader.toSeq)
-      .withLocation(cache)
-      .withCachePolicies(cachePolicies)
-      .withTtl(ttl)
-      .withChecksums(checksums)
-      .withCredentials(conf.credentials.map(ToCoursier.credentials))
-      .withFollowHttpToHttpsRedirections(conf.followHttpToHttpsRedirections.getOrElse(true))
+      .copy(
+        classLoaders = protocolHandlerClassLoader.toSeq,
+        location = cache,
+        cachePolicies = cachePolicies,
+        ttl = ttl,
+        checksums = checksums,
+        credentials = conf.credentials.map(ToCoursier.credentials),
+        followHttpToHttpsRedirections = conf.followHttpToHttpsRedirections.getOrElse(true)
+      )
       .withUserAgent(conf.userAgent.getOrElse(CoursierDependencyResolution.defaultUserAgent))
 
     val excludeDependencies = conf
@@ -261,15 +263,19 @@ class CoursierDependencyResolution(
       loggerOpt = loggerOpt,
       cache = cache0,
       parallel = conf.parallelDownloads,
-      params = coursier.params.ResolutionParams()
-        .withMaxIterations(conf.maxIterations)
-        .withProfiles(conf.mavenProfiles.toSet)
-        .withForceVersion(conf.forceVersions.map { case (k, v) => (ToCoursier.module(k), v) }.toMap)
-        .withEnableDependencyOverrides(conf.enableDependencyOverrides)
-        .withTypelevel(typelevel)
-        .withReconciliation(ToCoursier.reconciliation(conf.reconciliation))
-        .withExclusions(excludeDependencies)
-        .withRules(ToCoursier.sameVersions(conf.sameVersions)),
+      params = coursier.params.ResolutionParams().copy(
+        maxIterations = conf.maxIterations,
+        profiles = conf.mavenProfiles.toSet,
+        forceVersion0 = conf.forceVersions.map {
+          case (k, v) =>
+            (ToCoursier.module(k), coursier.version.VersionConstraint(v))
+        }.toMap,
+        enableDependencyOverrides = conf.enableDependencyOverrides,
+        typelevel = typelevel,
+        reconciliation0 = ToCoursier.reconciliation(conf.reconciliation),
+        exclusions = excludeDependencies,
+        rules = ToCoursier.sameVersions(conf.sameVersions)
+      ),
       strictOpt = conf.strict.map(ToCoursier.strict),
       missingOk = conf.missingOk,
       retry = conf.retry.getOrElse(ResolutionParams.defaultRetry),
@@ -326,7 +332,13 @@ class CoursierDependencyResolution(
       artifactsParams0 = artifactsParams(resolutions)
       artifacts <- ArtifactsRun(artifactsParams0, verbosityLevel, log)
     } yield {
-      val updateParams0 = updateParams(resolutions, artifacts.fullDetailedArtifacts)
+      val detailedArtifacts = artifacts.fullDetailedArtifacts0.map {
+        case (dep, Right(pub), art, fileOpt) =>
+          (dep, pub, art, fileOpt)
+        case (dep, Left(_), art, _) =>
+          sys.error(s"Gradle Module variants aren't supported (got one for ${art.url}, from ${dep.module})")
+      }
+      val updateParams0 = updateParams(resolutions, detailedArtifacts)
       UpdateRun.update(updateParams0, verbosityLevel, log)
     }
     e.left.map(unresolvedWarningOrThrow(uwconfig, _))
@@ -361,7 +373,7 @@ class CoursierDependencyResolution(
       val r = new ResolveException(
         downloadErrors.map(_.getMessage),
         downloadErrors.map { err =>
-          ModuleID(err.module.organization.value, err.module.name.value, err.version)
+          ModuleID(err.module.organization.value, err.module.name.value, err.versionConstraint.asString)
             .withExtraAttributes(err.module.attributes)
         }
       )

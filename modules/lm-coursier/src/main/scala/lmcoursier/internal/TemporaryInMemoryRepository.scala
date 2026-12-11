@@ -54,15 +54,15 @@ object TemporaryInMemoryRepository {
 
         var conn: URLConnection = null
         try {
-          conn = ConnectionBuilder(url.toURI.toASCIIString)
-            .withFollowHttpToHttpsRedirections(cacheOpt.fold(false)(_.followHttpToHttpsRedirections))
-            .withFollowHttpsToHttpRedirections(cacheOpt.fold(false)(_.followHttpsToHttpRedirections))
-            .withSslSocketFactoryOpt(cacheOpt.flatMap(_.sslSocketFactoryOpt))
-            .withHostnameVerifierOpt(cacheOpt.flatMap(_.hostnameVerifierOpt))
-            .withMethod("HEAD")
-            .withMaxRedirectionsOpt(cacheOpt.flatMap(_.maxRedirections))
-            .withUserAgentOpt(cacheOpt.flatMap(_.userAgent))
-            .connection()
+          conn = ConnectionBuilder(url.toURI.toASCIIString).copy(
+            followHttpToHttpsRedirections = cacheOpt.fold(false)(_.followHttpToHttpsRedirections),
+            followHttpsToHttpRedirections = cacheOpt.fold(false)(_.followHttpsToHttpRedirections),
+            sslSocketFactoryOpt = cacheOpt.flatMap(_.sslSocketFactoryOpt),
+            hostnameVerifierOpt = cacheOpt.flatMap(_.hostnameVerifierOpt),
+            method = "HEAD",
+            maxRedirectionsOpt = cacheOpt.flatMap(_.maxRedirections),
+            userAgentOpt = cacheOpt.flatMap(_.userAgent)
+          ).connection()
           // Even though the finally clause handles this too, this has to be run here, so that we return Some(true)
           // iff this doesn't throw.
           conn.getInputStream.close()
@@ -155,7 +155,7 @@ final class TemporaryInMemoryRepository private (
             if (TemporaryInMemoryRepository.exists(url, localArtifactsShouldBeCached, cacheOpt)) {
               val proj = Project(
                 module,
-                version,
+                coursier.version.Version(version),
                 Nil,
                 Map.empty,
                 None,
@@ -168,7 +168,10 @@ final class TemporaryInMemoryRepository private (
                 relocated = false,
                 None,
                 Nil,
-                Info.empty
+                Info.empty,
+                Overrides.empty,
+                Map.empty,
+                Map.empty
               )
 
               Right((this, proj))
@@ -187,7 +190,7 @@ final class TemporaryInMemoryRepository private (
     overrideClassifiers: Option[Seq[Classifier]]
   ): Seq[(Publication, Artifact)] = {
     fallbacks
-      .get(dependency.moduleVersion)
+      .get((dependency.module, dependency.versionConstraint.asString))
       .toSeq
       .map {
         case (url, changing) =>

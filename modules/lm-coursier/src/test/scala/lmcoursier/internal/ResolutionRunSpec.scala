@@ -11,7 +11,7 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers {
     new CantDownloadModule(
       Resolution(),
       Module(Organization("org"), ModuleName("mod"), Map.empty),
-      "1.0",
+      coursier.version.VersionConstraint("1.0"),
       errors.toSeq
     )
 
