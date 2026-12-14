@@ -1,7 +1,7 @@
 package lmcoursier.internal
 
 import coursier.cache.loggers.RefreshLogger
-import coursier.core.Resolution.ModuleVersion
+import coursier.core.Resolution.ModuleVersionConstraint
 import coursier.core._
 import coursier.util.Print
 import sbt.librarymanagement.UpdateReport
@@ -19,7 +19,7 @@ object UpdateRun {
 
     val allDepsByConfig = depsByConfig.map {
       case (config, deps) =>
-        config -> res(config).subset(deps).minDependencies
+        config -> res(config).subset0(deps).toTry.get.minDependencies
     }
 
     val filteredAllDepsByConfig = allDepsByConfig.map {
@@ -43,14 +43,22 @@ object UpdateRun {
     allDependenciesByConfig(res, depsByConfig, configs)
       .flatMap {
         case (config, deps) =>
-          deps.map(dep => dep.withConfiguration(config --> dep.configuration))
+          deps.map(dep => withConfiguration(dep, config --> configuration(dep)))
       }
-      .groupBy(_.withConfiguration(Configuration.empty))
+      .groupBy(withConfiguration(_, Configuration.empty))
       .map {
         case (dep, l) =>
-          dep.withConfiguration(Configuration.join(l.map(_.configuration).toSeq: _*))
+          withConfiguration(dep, Configuration.join(l.map(configuration).toSeq: _*))
       }
       .toSet
+
+  private def configuration(dep: Dependency): Configuration =
+    dep.variantSelector.asConfiguration.getOrElse {
+      sys.error(s"Unexpected attribute-based variant selector for ${dep.module}")
+    }
+
+  private def withConfiguration(dep: Dependency, config: Configuration): Dependency =
+    dep.copy(variantSelector = VariantSelector.ConfigurationBased(config))
 
   def update(
     params: UpdateParams,
@@ -66,8 +74,9 @@ object UpdateRun {
         params.configs
       )
 
-      val projCache = params.res.values.foldLeft(Map.empty[ModuleVersion, Project])(_ ++ _.projectCache.mapValues(_._2))
-      val repr = Print.dependenciesUnknownConfigs(finalDeps.toVector, projCache)
+      val projCache =
+        params.res.values.foldLeft(Map.empty[ModuleVersionConstraint, Project])(_ ++ _.projectCache0.mapValues(_._2))
+      val repr = Print.dependenciesUnknownConfigs0(finalDeps.toVector, projCache)
       log.info(repr.split('\n').map("  " + _).mkString("\n"))
     }
 

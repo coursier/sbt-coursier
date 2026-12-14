@@ -26,11 +26,13 @@ object ToCoursier {
 
   def authentication(authentication: Authentication): coursier.core.Authentication =
     coursier.core.Authentication(authentication.user, authentication.password)
-      .withOptional(authentication.optional)
-      .withRealmOpt(authentication.realmOpt)
-      .withHttpHeaders(authentication.headers)
-      .withHttpsOnly(authentication.httpsOnly)
-      .withPassOnRedirect(authentication.passOnRedirect)
+      .copy(
+        optional = authentication.optional,
+        realmOpt = authentication.realmOpt,
+        httpHeaders = authentication.headers,
+        httpsOnly = authentication.httpsOnly,
+        passOnRedirect = authentication.passOnRedirect
+      )
 
   def module(mod: Module): coursier.core.Module =
     module(mod.organization.value, mod.name.value, mod.attributes)
@@ -53,16 +55,16 @@ object ToCoursier {
       includeByDefault = matcher.includeByDefault
     )
 
-  def reconciliation(r: Reconciliation): coursier.core.Reconciliation =
+  def reconciliation(r: Reconciliation): coursier.version.ConstraintReconciliation =
     r match {
-      case Reconciliation.Default => coursier.core.Reconciliation.Default
-      case Reconciliation.Relaxed => coursier.core.Reconciliation.Relaxed
-      case Reconciliation.Strict => coursier.core.Reconciliation.Strict
-      case Reconciliation.SemVer => coursier.core.Reconciliation.SemVer
+      case Reconciliation.Default => coursier.version.ConstraintReconciliation.Default
+      case Reconciliation.Relaxed => coursier.version.ConstraintReconciliation.Relaxed
+      case Reconciliation.Strict => coursier.version.ConstraintReconciliation.Strict
+      case Reconciliation.SemVer => coursier.version.ConstraintReconciliation.SemVer
     }
 
   def reconciliation(rs: Vector[(ModuleMatchers, Reconciliation)])
-    : Vector[(coursier.util.ModuleMatchers, coursier.core.Reconciliation)] =
+    : Vector[(coursier.util.ModuleMatchers, coursier.version.ConstraintReconciliation)] =
     rs map { case (m, r) => (moduleMatchers(m), reconciliation(r)) }
 
   def sameVersions(sv: Seq[Set[InclExclRule]])
@@ -75,8 +77,8 @@ object ToCoursier {
   def dependency(dependency: Dependency): coursier.core.Dependency =
     coursier.core.Dependency(
       module(dependency.module),
-      dependency.version,
-      configuration(dependency.configuration),
+      coursier.version.VersionConstraint(dependency.version),
+      coursier.core.VariantSelector.ConfigurationBased(configuration(dependency.configuration)),
       dependency.exclusions.map {
         case (org, name) =>
           (coursier.core.Organization(org.value), coursier.core.ModuleName(name.value))
@@ -89,10 +91,10 @@ object ToCoursier {
   def project(project: Project): coursier.core.Project =
     coursier.core.Project(
       module(project.module),
-      project.version,
+      coursier.version.Version(project.version),
       project.dependencies.map {
         case (conf, dep) =>
-          configuration(conf) -> dependency(dep)
+          (coursier.core.Variant.Configuration(configuration(conf)): coursier.core.Variant) -> dependency(dep)
       },
       project.configurations.map {
         case (k, l) =>
@@ -109,7 +111,7 @@ object ToCoursier {
       None,
       project.publications.map {
         case (conf, pub) =>
-          configuration(conf) -> publication(pub)
+          (coursier.core.Variant.Configuration(configuration(conf)): coursier.core.Variant) -> publication(pub)
       },
       coursier.core.Info(
         project.info.description,
@@ -133,23 +135,27 @@ object ToCoursier {
           )
         },
         None // TODO Add scm field in lmcoursier.definitions.Info?
-      )
+      ),
+      coursier.core.Overrides.empty,
+      Map.empty,
+      Map.empty
     )
 
   def credentials(credentials: Credentials): coursier.credentials.Credentials =
     credentials match {
       case d: DirectCredentials =>
         coursier.credentials.DirectCredentials()
-          .withHost(d.host)
           .withUsername(d.username)
           .withPassword(d.password)
-          .withRealm(d.realm)
-          .withOptional(d.optional)
-          .withMatchHost(d.matchHost)
-          .withHttpsOnly(d.httpsOnly)
+          .copy(
+            host = d.host,
+            realm = d.realm,
+            optional = d.optional,
+            matchHost = d.matchHost,
+            httpsOnly = d.httpsOnly
+          )
       case f: FileCredentials =>
-        coursier.credentials.FileCredentials(f.path)
-          .withOptional(f.optional)
+        coursier.credentials.FileCredentials(f.path, optional = f.optional)
     }
 
   def cacheLogger(logger: CacheLogger): coursier.cache.CacheLogger =
@@ -181,18 +187,19 @@ object ToCoursier {
     }
 
   def strict(strict: Strict): coursier.params.rule.Strict =
-    coursier.params.rule.Strict()
-      .withInclude(strict.include.map {
+    coursier.params.rule.Strict(
+      include = strict.include.map {
         case (o, n) =>
           coursier.util.ModuleMatcher(coursier.Module(coursier.Organization(o), coursier.ModuleName(n)))
-      })
-      .withExclude(strict.exclude.map {
+      },
+      exclude = strict.exclude.map {
         case (o, n) =>
           coursier.util.ModuleMatcher(coursier.Module(coursier.Organization(o), coursier.ModuleName(n)))
-      })
-      .withIncludeByDefault(strict.includeByDefault)
-      .withIgnoreIfForcedVersion(strict.ignoreIfForcedVersion)
-      .withSemVer(strict.semVer)
+      },
+      includeByDefault = strict.includeByDefault,
+      ignoreIfForcedVersion = strict.ignoreIfForcedVersion,
+      semVer = strict.semVer
+    )
 
   def cachePolicy(r: CachePolicy): coursier.cache.CachePolicy =
     r match {
