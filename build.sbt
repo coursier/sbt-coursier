@@ -263,6 +263,8 @@ lazy val customProtocolForTest = project
 lazy val customProtocolJavaForTest = project
   .in(file("modules/custom-protocol-java-for-test"))
   .settings(
+    // Java-only, but sbt still wants a Scala version (else it warns about falling back to its own)
+    scalaVersion := scala212,
     crossPaths := false,
     organization := "org.example",
     moduleName := "customprotocoljava-handler",

@@ -7,7 +7,7 @@ import coursier.util.{EitherT, Monad}
 final case class InterProjectRepository(projects: Seq[Project]) extends Repository {
 
   private val map = projects
-    .map(proj => proj.moduleVersion -> proj)
+    .map(proj => (proj.module, proj.version0.repr) -> proj)
     .toMap
 
   def find[F[_]](

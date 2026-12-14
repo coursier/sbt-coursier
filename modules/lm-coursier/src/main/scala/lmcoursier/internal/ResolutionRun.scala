@@ -46,7 +46,7 @@ object ResolutionRun {
 
     def depsRepr(deps: Seq[(Configuration, Dependency)]) =
       deps.map { case (config, dep) =>
-        s"${dep.module}:${dep.version}:${config.value}->${dep.configuration.value}"
+        s"${dep.module}:${dep.versionConstraint.asString}:${config.value}->${dep.variantSelector.repr}"
       }.sorted.distinct
 
     val initialMessage =
@@ -86,43 +86,46 @@ object ResolutionRun {
       log.info(initialMessage)
 
     val resolveTask: Resolve[Task] = {
-      Resolve()
-        // re-using various caches from a resolution of a configuration we extend
-        .withInitialResolution(startingResolutionOpt)
-        .withDependencies(
-          params.dependencies.collect {
-            case (config, dep) if configs(config) =>
-              dep
+      val forceVersions =
+        if (isSandboxConfig) Nil
+        else
+          params.interProjectDependencies.map { p =>
+            (p.module, coursier.version.VersionConstraint(p.version0.repr))
           }
-        )
-        .withRepositories(repositories)
-        .withResolutionParams(
-          params
-            .params
-            .addForceVersion((if (isSandboxConfig) Nil else params.interProjectDependencies.map(_.moduleVersion)): _*)
-            .withForceScalaVersion(params.autoScalaLibOpt.nonEmpty)
-            .withScalaVersionOpt(params.autoScalaLibOpt.map(_._2))
-            .withTypelevel(params.params.typelevel)
-            .withRules(rules)
-        )
-        .withCache(
-          params
-            .cache
-            .withLogger(
-              params.loggerOpt.getOrElse {
-                RefreshLogger.create(
-                  if (RefreshLogger.defaultFallbackMode)
-                    new FallbackRefreshDisplay()
-                  else
-                    ProgressBarRefreshDisplay.create(
-                      if (printOptionalMessage) log.info(initialMessage),
-                      if (printOptionalMessage || verbosityLevel >= 2)
-                        log.info(s"Resolved ${params.projectName} dependencies")
-                    )
-                )
-              }
-            )
-        )
+      Resolve().copy(
+        // re-using various caches from a resolution of a configuration we extend
+        initialResolution = startingResolutionOpt,
+        dependencies = params.dependencies.collect {
+          case (config, dep) if configs(config) =>
+            dep
+        },
+        repositories = repositories,
+        resolutionParams = params
+          .params
+          .addForceVersion0(forceVersions: _*)
+          .withForceScalaVersion(params.autoScalaLibOpt.nonEmpty)
+          .copy(
+            scalaVersionOpt0 = params.autoScalaLibOpt.map { case (_, sv) => coursier.version.VersionConstraint(sv) },
+            typelevel = params.params.typelevel,
+            rules = rules
+          ),
+        cache = params
+          .cache
+          .copy(
+            logger = params.loggerOpt.getOrElse {
+              RefreshLogger.create(
+                if (RefreshLogger.defaultFallbackMode)
+                  new FallbackRefreshDisplay()
+                else
+                  ProgressBarRefreshDisplay.create(
+                    if (printOptionalMessage) log.info(initialMessage),
+                    if (printOptionalMessage || verbosityLevel >= 2)
+                      log.info(s"Resolved ${params.projectName} dependencies")
+                  )
+              )
+            }
+          )
+      )
     }
 
     val (period, maxAttempts) = params.retry
@@ -180,7 +183,7 @@ object ResolutionRun {
     if (verbosityLevel >= 2) {
       log.info("InterProjectRepository")
       for (p <- params.interProjectDependencies)
-        log.info(s"  ${p.module}:${p.version}")
+        log.info(s"  ${p.module}:${p.version0.repr}")
     }
 
     SbtCoursierCache.default.resolutionOpt(params.resolutionKey).map(Right(_)).getOrElse {
